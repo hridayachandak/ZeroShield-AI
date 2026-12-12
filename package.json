@@ -7,9 +7,13 @@
     "test": "node --test"
   },
   "keywords": [],
-  "author": "",
+  "author": "hridayachandak (https://github.com/hridayachandak)",
   "license": "ISC",
-  "description": "",
+  "description": "AI-powered cybersecurity platform for threat detection, endpoint monitoring, and security analysis",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hridayachandak/ZeroShield-AI.git"
+  },
   "dependencies": {
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",

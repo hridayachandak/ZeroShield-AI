@@ -2,6 +2,8 @@
 
 ### AI-Powered Cybersecurity Platform for Zero-Day Threat Detection
 
+Maintained by [@hridayachandak](https://github.com/hridayachandak).
+
 ---
 
 ## 🚀 Overview
@@ -174,7 +176,7 @@ ZeroShield-AI/
 ### 🔹 1. Clone the Repository
 
 ```bash
-git clone https://github.com/your-username/zeroshield-ai.git
+git clone https://github.com/hridayachandak/ZeroShield-AI.git
 cd zeroshield-ai
 ```
 
