@@ -1,6 +1,7 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { ShieldAlert, Cpu, Activity, Info, X } from 'lucide-react';
-import { io } from 'socket.io-client';
+import { api } from '../services/api';
+import { connectAuthenticatedSocket } from '../services/socket';
 
 const NotificationContext = createContext();
 
@@ -11,35 +12,35 @@ export const NotificationProvider = ({ children }) => {
     const [unreadCount, setUnreadCount] = useState(0);
     const [toasts, setToasts] = useState([]);
 
-    const mockInitialState = [
-        { 
-            id: 'm1', 
-            title: 'System Online', 
-            message: 'ZeroShield AI platform initialized.', 
-            severity: 'info', 
-            type: 'system',
-            timestamp: new Date(Date.now() - 60000).toISOString(), 
-            read: false 
-        }
-    ];
+    const addNotification = useCallback((notif) => {
+        const id = Math.random().toString(36).substr(2, 9);
+        const enhancedNotif = {
+            id,
+            timestamp: new Date().toISOString(),
+            read: false,
+            ...notif
+        };
+
+        setNotifications(prev => [enhancedNotif, ...prev]);
+        setUnreadCount(prev => prev + 1);
+        setToasts(prev => [...prev, enhancedNotif]);
+        setTimeout(() => {
+            setToasts(prev => prev.filter(t => t.id !== id));
+        }, 4000);
+    }, []);
 
     useEffect(() => {
-        fetch('http://localhost:3000/api/notifications')
-            .then(res => res.json())
+        api.get('/notifications')
             .then(data => {
                 const formattedData = Array.isArray(data) ? data : [];
                 setNotifications(formattedData);
                 setUnreadCount(formattedData.filter(n => !n.read).length);
             })
-            .catch(() => {
-                setNotifications(mockInitialState);
-                setUnreadCount(1);
-            });
+            .catch(error => console.error('Failed to load notifications:', error));
 
         let socket;
         try {
-            // Use socket.io instead of native WebSockets
-            socket = io('http://localhost:3000');
+            socket = connectAuthenticatedSocket();
             
             socket.on('live_alert', (data) => {
                 const newNotification = {
@@ -60,28 +61,7 @@ export const NotificationProvider = ({ children }) => {
         return () => {
             if (socket) socket.disconnect();
         };
-    }, []);
-
-    const addNotification = (notif) => {
-        const id = Math.random().toString(36).substr(2, 9);
-        const enhancedNotif = {
-            id,
-            timestamp: new Date().toISOString(),
-            read: false,
-            ...notif
-        };
-        
-        setNotifications(prev => [enhancedNotif, ...prev]);
-        setUnreadCount(prev => prev + 1);
-
-        // Add to toast queue
-        setToasts(prev => [...prev, enhancedNotif]);
-        
-        // Auto-remove toast after 4 seconds
-        setTimeout(() => {
-            setToasts(prev => prev.filter(t => t.id !== id));
-        }, 4000);
-    };
+    }, [addNotification]);
 
     const removeToast = (id) => {
         setToasts(prev => prev.filter(t => t.id !== id));
@@ -91,19 +71,27 @@ export const NotificationProvider = ({ children }) => {
         const notif = notifications.find(n => n.id === id);
         if (notif && notif.read) return;
 
-        try {
-            await fetch('http://localhost:3000/api/notifications/read', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ id })
-            });
-        } catch (e) { }
+        if (/^(threat|analysis):[a-f\d]{24}$/i.test(id)) {
+            try {
+                await api.post('/notifications/read', { id });
+            } catch (error) {
+                console.error('Failed to mark notification as read:', error);
+                return;
+            }
+        }
 
         setNotifications(prev => prev.map(n => n.id === id ? { ...n, read: true } : n));
         setUnreadCount(prev => Math.max(0, prev - 1));
     };
 
     const markAllAsRead = async () => {
+        const persistedUnread = notifications.filter(n => !n.read && /^(threat|analysis):[a-f\d]{24}$/i.test(n.id));
+        try {
+            await Promise.all(persistedUnread.map(({ id }) => api.post('/notifications/read', { id })));
+        } catch (error) {
+            console.error('Failed to mark all notifications as read:', error);
+            return;
+        }
         setNotifications(prev => prev.map(n => ({ ...n, read: true })));
         setUnreadCount(0);
     };

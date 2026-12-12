@@ -20,7 +20,7 @@ export default function NotificationDropdown() {
         if (read) return 'border-transparent bg-white/[0.02] opacity-70 hover:opacity-100 hover:bg-white/[0.04]';
         switch (severity) {
             case 'critical': return 'border-rose-500/50 bg-rose-500/10 hover:bg-rose-500/20 shadow-[0_8px_32px_rgba(244,63,94,0.15)]';
-            case 'warning': return 'border-[#00f0ff]/30 bg-[#00f0ff]/10 hover:bg-[#00f0ff]/20 shadow-[0_8px_32px_rgba(0,240,255,0.1)]'; // mapping Warning/Simulation
+            case 'warning': return 'border-[#b7ff82]/30 bg-[#b7ff82]/10 hover:bg-[#b7ff82]/20 shadow-[0_8px_32px_rgba(183,255,130,0.1)]';
             case 'system': return 'border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 shadow-[0_8px_32px_rgba(16,185,129,0.1)]';
             default: return 'border-white/[0.08] bg-[rgba(30,35,50,0.6)] hover:bg-[rgba(40,45,65,0.7)] shadow-[0_8px_32px_rgba(0,0,0,0.4)]';
         }
@@ -28,7 +28,7 @@ export default function NotificationDropdown() {
 
     const getSquircleColors = (type, severity) => {
         if (severity === 'critical') return 'bg-rose-500/20 text-rose-500';
-        if (type === 'simulation') return 'bg-[#00f0ff]/20 text-[#00f0ff]';
+        if (type === 'simulation') return 'bg-[#b7ff82]/20 text-[#b7ff82]';
         if (type === 'system') return 'bg-emerald-500/20 text-emerald-500';
         return 'bg-white/10 text-white';
     };
@@ -103,7 +103,7 @@ export default function NotificationDropdown() {
         <div className="relative">
             <button 
                 onClick={() => setIsOpen(!isOpen)}
-                className="relative p-2 rounded-md border border-transparent text-slate-400 hover:text-white hover:bg-slate-800/50 hover:border-slate-700/50 transition-colors focus:outline-none focus:ring-1 focus:ring-[#00f0ff]"
+                className="relative p-2 rounded-md border border-transparent text-slate-400 hover:text-white hover:bg-slate-800/50 hover:border-slate-700/50 transition-colors focus:outline-none focus:ring-1 focus:ring-[#b7ff82]"
             >
                 <Bell className="w-5 h-5" />
                 {unreadCount > 0 && (
@@ -162,13 +162,13 @@ export default function NotificationDropdown() {
                                                 <h4 className="text-[13px] font-semibold text-white/70 uppercase tracking-widest">
                                                     New
                                                 </h4>
-                                                <button onClick={markAllAsRead} className="text-xs font-medium text-[#00f0ff] hover:text-[#00f0ff]/80 transition-colors">
+                                                <button onClick={markAllAsRead} className="text-xs font-medium text-[#b7ff82] hover:text-[#b7ff82]/80 transition-colors">
                                                     Mark all as read
                                                 </button>
                                             </div>
                                             <div className="flex flex-col">
                                                 {/* Artificial stacking visualization application for UX */}
-                                                {unreadNotifs.map((n, i) => (
+                                                {unreadNotifs.map((n) => (
                                                     <NotificationItem 
                                                         key={n.id} 
                                                         notif={n} 
@@ -185,7 +185,7 @@ export default function NotificationDropdown() {
                                                 Earlier
                                             </h4>
                                             <div className="flex flex-col">
-                                                {readNotifs.map((n, i) => (
+                                                {readNotifs.map((n) => (
                                                     <NotificationItem 
                                                         key={n.id} 
                                                         notif={n} 

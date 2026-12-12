@@ -1,227 +1,319 @@
-import React, { useState, useEffect } from 'react';
-import { LineChart, Line, AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, ResponsiveContainer, Tooltip } from 'recharts';
-import { Activity, AlertTriangle, Server, Bell, TrendingDown } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Activity,
+  ArrowDownRight,
+  ArrowRight,
+  ArrowUpRight,
+  AlertTriangle,
+  CircleCheck,
+  Search,
+  Server,
+  Shield,
+  Wifi,
+} from 'lucide-react';
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { api } from '../services/api';
 
-const CustomTooltip = ({ active, payload, label }) => {
-  if (active && payload && payload.length) {
-    return (
-      <div className="bg-[#111827]/90 border border-white/10 p-4 rounded-xl shadow-xl shadow-black/50 backdrop-blur-md">
-        <p className="text-white font-medium mb-3 text-[13px]">{label}</p>
-        <div className="flex flex-col gap-1.5">
-          {payload.map((entry, index) => (
-            <p key={index} className="text-[13px] font-mono m-0" style={{ color: entry.color }}>
-              {entry.name} : {entry.value}
-            </p>
-          ))}
-        </div>
-      </div>
-    );
-  }
-  return null;
+const chartTooltip = {
+  contentStyle: {
+    background: '#101510',
+    border: '1px solid rgba(255,255,255,.12)',
+    borderRadius: '12px',
+    color: '#f5f7f4',
+    fontSize: '12px',
+  },
+  labelStyle: { color: '#a4ada3', marginBottom: 4 },
+  itemStyle: { color: '#b7ff82' },
 };
+
+function MetricCard({ label, value, note, icon: Icon, tone = 'green', trend }) {
+  return (
+    <article className={`metric-card metric-${tone}`}>
+      <div className="metric-topline">
+        <span>{label}</span>
+        {React.createElement(Icon, { size: 17, strokeWidth: 1.6 })}
+      </div>
+      <div className="metric-value">{value}</div>
+      <div className="metric-note">
+        {trend && <span className="metric-trend"><ArrowDownRight size={13} /> {trend}</span>}
+        <span>{note}</span>
+      </div>
+    </article>
+  );
+}
+
+function ChartPanel({ title, subtitle, children, className = '' }) {
+  return (
+    <section className={`dashboard-panel ${className}`}>
+      <div className="panel-heading">
+        <div>
+          <h2>{title}</h2>
+          <p>{subtitle}</p>
+        </div>
+        <span className="panel-menu-dot" aria-hidden="true">···</span>
+      </div>
+      {children}
+    </section>
+  );
+}
 
 export default function Dashboard() {
   const [stats, setStats] = useState(null);
   const [threats, setThreats] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
+  const [chartsReady, setChartsReady] = useState(false);
 
   useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const [statsData, threatsData] = await Promise.all([
-          api.get('/stats'),
-          api.get('/threats')
-        ]);
-        setStats(statsData);
-        setThreats(threatsData);
-      } catch (err) {
-        console.error("Failed to load dashboard data:", err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchData();
+    if (loading) return undefined;
+    const frame = window.requestAnimationFrame(() => setChartsReady(true));
+    return () => window.cancelAnimationFrame(frame);
+  }, [loading]);
+
+  const fetchData = useCallback(async () => {
+    setLoading(true);
+    setChartsReady(false);
+    setError('');
+    try {
+      const [statsData, threatsData] = await Promise.all([
+        api.get('/stats'),
+        api.get('/threats'),
+      ]);
+      setStats(statsData);
+      setThreats(Array.isArray(threatsData) ? threatsData : Array.isArray(threatsData?.items) ? threatsData.items : []);
+    } catch (err) {
+      console.error('Failed to load dashboard data:', err);
+      setError(err.message || 'Dashboard data could not be loaded.');
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  if (loading) {
-    return (
-        <div className="w-full h-full flex items-center justify-center bg-[#0a0f1c]">
-            <div className="w-8 h-8 rounded-full border-t-2 border-[#00f0ff] animate-spin"></div>
-        </div>
-    );
-  }
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
 
-  const riskScore = stats?.risk_score || 0;
-  const activeAlerts = stats?.active_alerts || 0;
-  const monitoredEndpoints = stats?.monitored_endpoints || 0;
-  
-  const trafficData = stats?.traffic_data || [];
-  const apiActivityData = stats?.api_activity || [];
-  const riskTrendData = stats?.risk_trend || [];
-  const activeThreatsList = Array.isArray(threats) ? threats : [];
+  const riskScore = stats?.risk_score ?? 0;
+  const activeAlerts = stats?.active_alerts ?? 0;
+  const monitoredEndpoints = stats?.monitored_endpoints ?? 0;
+  const trafficData = Array.isArray(stats?.traffic_data) ? stats.traffic_data : [];
+  const apiActivityData = Array.isArray(stats?.api_activity) ? stats.api_activity : [];
+  const riskTrendData = Array.isArray(stats?.risk_trend) ? stats.risk_trend : [];
+  const status = stats?.system_status || 'Unknown';
+
+  const filteredThreats = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) return threats;
+    return threats.filter((threat) =>
+      [threat.name, threat.title, threat.desc, threat.explanation, threat.ip, threat.status]
+        .some((value) => String(value || '').toLowerCase().includes(query)),
+    );
+  }, [search, threats]);
 
   return (
-    <div className="w-full h-full p-6 md:p-8 overflow-y-auto bg-[#0a0f1c] text-slate-200 font-outfit selection:bg-[#00f0ff]/30">
-      
-      {/* Top Bar */}
-      <div className="flex justify-between items-center mb-8">
-        <div>
-          <div className="flex items-center gap-2 text-slate-400 mb-1">
-            <div className="w-4 h-4 border border-slate-500 rounded-sm opacity-50"></div>
-          </div>
-          <h1 className="text-3xl font-bold text-white tracking-tight">Threat Dashboard</h1>
-          <p className="text-slate-400 text-sm mt-1">Real-time security monitoring across your infrastructure</p>
+    <div className="workspace-page dashboard-page">
+      <section className="dashboard-hero">
+        <div className="hero-glow" aria-hidden="true" />
+        <div className="hero-contours" aria-hidden="true" />
+        <div className="hero-side-note">
+          <span className="live-indicator" />
+          <span>LIVE DEFENSE</span>
+          <span className="hero-side-rule" />
+          <span>THREAT INTELLIGENCE<br />IN REAL TIME</span>
         </div>
-      </div>
-
-      {/* Top Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-        <div className="bg-[#131a2b] border border-white/[0.05] rounded-xl p-6 flex justify-between items-center hover:border-white/[0.1] transition-colors">
+        <div className="hero-content">
+          <p className="eyebrow"><span className="eyebrow-line" /> SECURITY OPERATIONS / OVERVIEW</p>
+          <h1>Security.<br /><span>In motion.</span></h1>
+          <div className="hero-bottom">
+            <p>AI-powered protection for your infrastructure.<br className="hidden sm:block" /> See what’s happening across your environment.</p>
+            <Link to="/app/threats" className="hero-link">
+              Explore detections <ArrowRight size={15} />
+            </Link>
+          </div>
+        </div>
+        <div className="hero-status-card">
+          <div className="hero-status-icon"><Shield size={17} /></div>
           <div>
-            <h3 className="text-slate-400 text-sm mb-1">Risk Score</h3>
-            <div className="text-4xl font-bold text-amber-500">{riskScore}</div>
+            <span>Protection status</span>
+            <strong><i /> {status}</strong>
           </div>
-          <div className="w-12 h-12 rounded-lg bg-emerald-500/10 flex items-center justify-center">
-            <TrendingDown className="w-6 h-6 text-emerald-500" />
-          </div>
+          <span className="hero-status-arrow"><ArrowUpRight size={15} /></span>
         </div>
+        <div className="hero-index">01 <span>/</span> 09</div>
+      </section>
 
-        <div className="bg-[#131a2b] border border-white/[0.05] rounded-xl p-6 flex justify-between items-center hover:border-white/[0.1] transition-colors">
-          <div>
-            <h3 className="text-slate-400 text-sm mb-1">Active Threats</h3>
-            <div className="text-4xl font-bold text-rose-500">{activeAlerts}</div>
-          </div>
-          <div className="w-12 h-12 rounded-lg bg-rose-500/10 flex items-center justify-center">
-            <AlertTriangle className="w-6 h-6 text-rose-500" />
-          </div>
+      {error && (
+        <div className="data-error" role="alert">
+          <AlertTriangle size={17} />
+          <span>{error}</span>
+          <button type="button" onClick={fetchData}>Retry</button>
         </div>
+      )}
 
-        <div className="bg-[#131a2b] border border-white/[0.05] rounded-xl p-6 flex justify-between items-center hover:border-white/[0.1] transition-colors">
-          <div>
-            <h3 className="text-slate-400 text-sm mb-1">Monitored Endpoints</h3>
-            <div className="text-4xl font-bold text-[#00f0ff]">{monitoredEndpoints.toLocaleString()}</div>
-          </div>
-          <div className="w-12 h-12 rounded-lg bg-[#00f0ff]/10 flex items-center justify-center">
-            <Activity className="w-6 h-6 text-[#00f0ff]" />
-          </div>
-        </div>
+      <section className="metrics-grid" aria-label="Security metrics">
+        <MetricCard
+          label="Risk score"
+          value={loading && !stats ? '—' : riskScore}
+          note="Current environment risk"
+          icon={Activity}
+          tone="lime"
+          trend="Live"
+        />
+        <MetricCard
+          label="Active threats"
+          value={loading && !stats ? '—' : activeAlerts}
+          note="Detections requiring attention"
+          icon={AlertTriangle}
+          tone="coral"
+        />
+        <MetricCard
+          label="Monitored endpoints"
+          value={loading && !stats ? '—' : Number(monitoredEndpoints).toLocaleString()}
+          note="Infrastructure under watch"
+          icon={Server}
+          tone="mint"
+        />
+        <MetricCard
+          label="System status"
+          value={status}
+          note="Backend health status"
+          icon={Wifi}
+          tone="neutral"
+        />
+      </section>
 
-        <div className="bg-[#131a2b] border border-white/[0.05] rounded-xl p-6 flex justify-between items-center hover:border-white/[0.1] transition-colors">
-          <div>
-            <h3 className="text-slate-400 text-sm mb-1">System Status</h3>
-            <div className="text-4xl font-bold text-emerald-500">{stats?.system_status || 'Online'}</div>
+      <section className="charts-grid" aria-label="Security activity charts">
+        <ChartPanel title="Traffic patterns" subtitle="Requests and anomalies · last 24 hours">
+          <div className="chart-key">
+            <span><i className="key-green" /> Traffic</span>
+            <span><i className="key-white" /> Anomalies</span>
           </div>
-          <div className="w-12 h-12 rounded-lg bg-emerald-500/10 flex items-center justify-center">
-            <Server className="w-6 h-6 text-emerald-500" />
+          <div className="chart-container">
+            {trafficData.length && chartsReady ? (
+              <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={180} initialDimension={{ width: 640, height: 226 }}>
+                <AreaChart data={trafficData} margin={{ top: 8, right: 4, left: -20, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="trafficFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#b7ff82" stopOpacity={0.28} />
+                      <stop offset="100%" stopColor="#b7ff82" stopOpacity={0} />
+                    </linearGradient>
+                    <linearGradient id="anomalyFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#e9f4e3" stopOpacity={0.12} />
+                      <stop offset="100%" stopColor="#e9f4e3" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid stroke="rgba(255,255,255,.07)" vertical={false} />
+                  <XAxis dataKey="time" tickLine={false} axisLine={false} tick={{ fill: '#7c887c', fontSize: 10 }} />
+                  <YAxis tickLine={false} axisLine={false} tick={{ fill: '#7c887c', fontSize: 10 }} />
+                  <Tooltip {...chartTooltip} />
+                  <Area type="monotone" dataKey="value" name="Traffic" stroke="#b7ff82" strokeWidth={2} fill="url(#trafficFill)" />
+                  <Area type="monotone" dataKey="anomalies" name="Anomalies" stroke="#eff4eb" strokeOpacity={0.65} strokeWidth={1.5} fill="url(#anomalyFill)" />
+                </AreaChart>
+              </ResponsiveContainer>
+            ) : <div className="chart-empty">{loading || (trafficData.length && !chartsReady) ? 'Loading traffic data…' : 'No traffic data available.'}</div>}
           </div>
-        </div>
-      </div>
+        </ChartPanel>
 
-      {/* Charts Row 1 */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-        <div className="bg-[#131a2b] border border-white/[0.05] rounded-xl p-6">
-          <h3 className="text-white font-bold mb-6">Traffic Patterns (24h)</h3>
-          <div className="h-64">
-            {trafficData.length > 0 ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={trafficData}>
-                    <defs>
-                      <linearGradient id="colorValue" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#0ea5e9" stopOpacity={0.3}/>
-                        <stop offset="95%" stopColor="#0ea5e9" stopOpacity={0}/>
-                      </linearGradient>
-                      <linearGradient id="colorAnomalies" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#ef4444" stopOpacity={0.4}/>
-                        <stop offset="95%" stopColor="#ef4444" stopOpacity={0}/>
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
-                    <XAxis dataKey="time" stroke="#475569" fontSize={12} tickLine={false} axisLine={false} />
-                    <YAxis stroke="#475569" fontSize={12} tickLine={false} axisLine={false} />
-                    <Tooltip contentStyle={{ backgroundColor: '#131a2b', borderColor: '#1e293b' }} />
-                    <Area type="monotone" dataKey="value" stroke="#0ea5e9" fillOpacity={1} fill="url(#colorValue)" strokeWidth={2} />
-                    <Area type="monotone" dataKey="anomalies" stroke="#ef4444" fillOpacity={1} fill="url(#colorAnomalies)" strokeWidth={2} />
-                  </AreaChart>
-                </ResponsiveContainer>
-            ) : <div className="text-slate-500 flex items-center justify-center h-full text-sm">No traffic data</div>}
+        <ChartPanel title="API activity" subtitle="Requests, errors, and blocked traffic · 7 days">
+          <div className="chart-key">
+            <span><i className="key-green" /> Requests</span>
+            <span><i className="key-coral" /> Errors</span>
+            <span><i className="key-muted" /> Blocked</span>
           </div>
-        </div>
-
-        <div className="bg-[#131a2b] border border-white/[0.05] rounded-xl p-6">
-          <h3 className="text-white font-bold mb-6">API Activity (7d)</h3>
-          <div className="h-64">
-            {apiActivityData.length > 0 ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={apiActivityData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
-                    <XAxis dataKey="day" stroke="#475569" fontSize={12} tickLine={false} axisLine={false} />
-                    <YAxis stroke="#475569" fontSize={12} tickLine={false} axisLine={false} />
-                    <Tooltip content={<CustomTooltip />} cursor={{ fill: 'rgba(255,255,255,0.08)' }} />
-                    <Bar dataKey="requests" name="requests" fill="#0ea5e9" radius={[4, 4, 0, 0]} barSize={20} />
-                    <Bar dataKey="errors" name="errors" fill="#f59e0b" radius={[4, 4, 0, 0]} barSize={20} />
-                    <Bar dataKey="blocked" name="blocked" fill="#ef4444" radius={[4, 4, 0, 0]} barSize={20} />
-                  </BarChart>
-                </ResponsiveContainer>
-            ) : <div className="text-slate-500 flex items-center justify-center h-full text-sm">No activity data</div>}
+          <div className="chart-container">
+            {apiActivityData.length && chartsReady ? (
+              <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={180} initialDimension={{ width: 640, height: 226 }}>
+                <BarChart data={apiActivityData} margin={{ top: 8, right: 0, left: -20, bottom: 0 }} barGap={3}>
+                  <CartesianGrid stroke="rgba(255,255,255,.07)" vertical={false} />
+                  <XAxis dataKey="day" tickLine={false} axisLine={false} tick={{ fill: '#7c887c', fontSize: 10 }} />
+                  <YAxis tickLine={false} axisLine={false} tick={{ fill: '#7c887c', fontSize: 10 }} />
+                  <Tooltip {...chartTooltip} cursor={{ fill: 'rgba(255,255,255,.04)' }} />
+                  <Bar dataKey="requests" name="Requests" fill="#b7ff82" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="errors" name="Errors" fill="#ff8d72" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="blocked" name="Blocked" fill="#8b9688" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            ) : <div className="chart-empty">{loading || (apiActivityData.length && !chartsReady) ? 'Loading activity data…' : 'No activity data available.'}</div>}
           </div>
-        </div>
-      </div>
+        </ChartPanel>
+      </section>
 
-      {/* Risk Score Trend */}
-      <div className="bg-[#131a2b] border border-white/[0.05] rounded-xl p-6 mb-8">
-        <h3 className="text-white font-bold mb-6">Risk Score Trend (30d)</h3>
-        <div className="h-64">
-          {riskTrendData.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={riskTrendData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={true} />
-                  <XAxis dataKey="day" stroke="#475569" fontSize={12} tickLine={false} axisLine={false} />
-                  <YAxis stroke="#475569" fontSize={12} tickLine={false} axisLine={false} domain={[0, 100]} />
-                  <Tooltip contentStyle={{ backgroundColor: '#131a2b', borderColor: '#1e293b' }} />
-                  <Line type="monotone" dataKey="score" stroke="#a855f7" strokeWidth={3} dot={false} />
+      <section className="lower-grid">
+        <ChartPanel title="Risk trend" subtitle="Environment risk score · 30 days" className="risk-panel">
+          <div className="chart-key"><span><i className="key-green" /> Risk score</span></div>
+          <div className="chart-container chart-container-short">
+            {riskTrendData.length && chartsReady ? (
+              <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={160} initialDimension={{ width: 640, height: 180 }}>
+                <LineChart data={riskTrendData} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+                  <CartesianGrid stroke="rgba(255,255,255,.07)" vertical={false} />
+                  <XAxis dataKey="day" tickLine={false} axisLine={false} tick={{ fill: '#7c887c', fontSize: 10 }} />
+                  <YAxis domain={[0, 100]} tickLine={false} axisLine={false} tick={{ fill: '#7c887c', fontSize: 10 }} />
+                  <Tooltip {...chartTooltip} />
+                  <Line type="monotone" dataKey="score" name="Risk" stroke="#b7ff82" strokeWidth={2} dot={false} activeDot={{ r: 4, fill: '#b7ff82', stroke: '#111' }} />
                 </LineChart>
               </ResponsiveContainer>
-          ) : <div className="text-slate-500 flex items-center justify-center h-full text-sm">No trend data</div>}
-        </div>
-      </div>
+            ) : <div className="chart-empty">{loading || (riskTrendData.length && !chartsReady) ? 'Loading risk trend…' : 'No risk trend available.'}</div>}
+          </div>
+        </ChartPanel>
 
-      {/* Active Threats List */}
-      <div className="bg-[#131a2b] border border-white/[0.05] rounded-xl p-6">
-        <h3 className="text-white font-bold mb-6">Active Threats</h3>
-        <div className="flex flex-col gap-3">
-          {activeThreatsList.length === 0 ? (
-              <div className="text-slate-500 text-sm py-4">No active threats detected.</div>
-          ) : (
-            activeThreatsList.map((threat, i) => (
-                <div key={i} className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-4 rounded-xl border border-white/[0.08] bg-[#0c1322] hover:bg-white/[0.05] transition-colors gap-4">
-                <div className="flex items-center gap-5">
-                    <div className="flex items-center justify-center">
-                        <AlertTriangle className={threat.status === 'Active' ? 'text-rose-500 w-5 h-5' : threat.status === 'Investigating' ? 'text-amber-500 w-5 h-5' : 'text-[#00f0ff] w-5 h-5'} />
-                    </div>
-                    <div>
-                    <div className="text-slate-200 font-medium text-[15px]">{threat.name || threat.title}</div>
-                    <div className="text-slate-500 text-sm mt-0.5">{threat.desc || threat.explanation} · {threat.ip}</div>
-                    </div>
-                </div>
-                <div className="flex items-center gap-5 w-full sm:w-auto">
-                    <div className={`text-[13px] font-bold tracking-wider ${threat.cloud === 'AWS' ? 'text-amber-500' : threat.cloud === 'Azure' ? 'text-[#00f0ff]' : 'text-emerald-400'}`}>
-                    {threat.cloud}
-                    </div>
-                    <div className={`px-4 py-1.5 rounded-full text-[13px] font-bold ${
-                    threat.status === 'Active' ? 'bg-rose-500 text-white' : 
-                    threat.status === 'Investigating' ? 'bg-white/10 text-white' : 
-                    'bg-[#00f0ff] text-[#050914]'
-                    }`}>
-                    {threat.status}
-                    </div>
-                </div>
-                </div>
-            ))
-          )}
-        </div>
-      </div>
-      
+        <section className="dashboard-panel threats-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>Threat activity</h2>
+              <p>Recent signals across your environment</p>
+            </div>
+            <Link to="/app/threats" className="panel-arrow" aria-label="Open threat detection"><ArrowRight size={16} /></Link>
+          </div>
+          <label className="threat-search">
+            <Search size={15} />
+            <input
+              type="search"
+              placeholder="Search threats or IPs"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              aria-label="Search threats or IP addresses"
+            />
+          </label>
+          <div className="threat-list">
+            {filteredThreats.slice(0, 5).map((threat, index) => {
+              const isActive = threat.status === 'Active';
+              const isInvestigating = threat.status === 'Investigating';
+              return (
+                <article className="threat-row" key={`${threat.name || threat.title}-${index}`}>
+                  <span className={`threat-marker ${isActive ? 'marker-alert' : isInvestigating ? 'marker-watch' : 'marker-safe'}`}>
+                    {isActive ? <AlertTriangle size={15} /> : <CircleCheck size={15} />}
+                  </span>
+                  <div className="threat-copy">
+                    <strong>{threat.name || threat.title || 'Security event'}</strong>
+                    <span>{threat.desc || threat.explanation || threat.ip || 'Detection event'}</span>
+                  </div>
+                  <span className={`threat-status ${isActive ? 'status-alert' : isInvestigating ? 'status-watch' : 'status-safe'}`}>
+                    {threat.status || 'Detected'}
+                  </span>
+                </article>
+              );
+            })}
+            {!filteredThreats.length && (
+              <div className="threat-empty">{search ? 'No threats match your search.' : loading ? 'Loading threat activity…' : 'No active threats detected.'}</div>
+            )}
+          </div>
+          <Link to="/app/threats" className="view-all-link">View all detections <ArrowRight size={14} /></Link>
+        </section>
+      </section>
     </div>
   );
 }

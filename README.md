@@ -244,6 +244,66 @@ Handles:
 * Can be replaced with real backend APIs
 * Notification & WebSocket system can be extended
 
+### Real-time Windows Endpoint Monitoring
+
+The Endpoint Monitoring page supports account-owned Windows 10/11 devices enrolled with the separate Node.js agent in [`agent/`](./agent/README.md). Set a unique `JWT_SECRET` and `MONGODB_URI` in an untracked root `.env` file (see [`.env.example`](./.env.example)) before starting the backend. The backend loads that file with dotenv; user authentication and private device socket rooms are unavailable when `JWT_SECRET` is not configured.
+
+The frontend API base can be changed with `VITE_API_URL` in `frontend/.env` (see [`frontend/.env.example`](./frontend/.env.example)); `VITE_SOCKET_URL` is optional. Generate an enrollment code after signing in, run the agent's interactive enrollment command on your own Windows device, and install its visible current-user logon task only after enrollment. Agent credentials are DPAPI protected on that Windows profile and hashed by the backend. Non-loopback agent connections require HTTPS.
+
+Agent telemetry history is retained for 30 days. Defender and Firewall checks are read-only and opt-in through `ZERO_SHIELD_SECURITY_CHECKS=1`; unsupported checks are labeled unavailable rather than treated as protection events.
+
+### AI Analysis (separate from Threat Detection)
+
+The protected `/app/ai-analysis` page investigates existing MongoDB threat and endpoint-event records. It does not create detections. It provides threat investigations, chronological event correlation, device behavioral trends, an evidence-scoped ZeroShield assistant, report generation/export, and owner-filtered analysis history. The existing `/app/threats` page remains the separate detection view.
+
+All analysis routes require the existing user JWT and restrict threat, event, device, and history queries by the authenticated owner:
+
+* `GET /api/analysis/overview`
+* `GET /api/analysis/threats`
+* `POST /api/analysis/threats/:threatId/investigate`
+* `POST /api/analysis/correlate`
+* `POST /api/analysis/ask`
+* `GET /api/analysis/behavior?deviceId=<owned-device-id>&days=30`
+* `POST /api/analysis/reports`
+* `GET /api/analysis/history` and `GET /api/analysis/history/:analysisId`
+
+Analysis history, reports, assistant answers, and correlation runs are stored in the existing `AnalysisHistory` collection. Threat investigation risk scoring is transparent and is a prioritization aid, not a probability or confirmation of compromise. Event relationships are labeled confirmed only for direct event references or matching process/hash identity; time proximity and other weaker metadata are labeled possible. Empty evidence is reported as unavailable rather than filled with sample findings. DEMO source labels are preserved.
+
+Without an LLM configured, assistant responses use deterministic evidence templates. To enable the configured OpenAI-compatible provider, set `LLM_API_URL`, `LLM_API_KEY`, and `LLM_MODEL` in the root `.env`; provider failures fall back to templates. Never put credentials in frontend configuration. The Python Isolation Forest contributes behavioral insights only when a trained per-device baseline is ready; otherwise the page labels ML as not ready and displays stored-event trends.
+
+Install the declared ML dependencies with `pip install -r ml-engine\requirements.txt`. Train a device baseline using the authenticated `POST /api/threats/analysis/train` endpoint with `{ "deviceId": "<owned-device-id>" }`. Baselines require at least 100 clean live samples; demo and suspicious samples are excluded from training.
+
+### Global Threat Intelligence
+
+The Threat Intelligence page uses the existing Express backend and MongoDB. Configure `MONGODB_URI`, `JWT_SECRET`, `CORS_ORIGINS`, and optionally `NVD_API_KEY` in the root `.env` (see [`.env.example`](./.env.example)). The existing MongoDB localhost URI is used if `MONGODB_URI` is omitted. The backend collects CISA KEV, recent NVD CVEs, The Hacker News, and BleepingComputer every 30 minutes and serves cached records under `/api/threat-intelligence`; dashboard reads do not fetch external feeds. A manual source refresh is rate-limited to one request per client every five minutes.
+
+Start the backend and frontend in separate PowerShell terminals:
+
+```powershell
+Set-Location C:\ZeroShield-AI
+npm start
+```
+
+```powershell
+Set-Location C:\ZeroShield-AI\frontend
+npm run dev
+```
+
+Verify the API and cached feeds:
+
+```powershell
+curl.exe http://127.0.0.1:3000/api/health
+curl.exe http://127.0.0.1:3000/api/threat-intelligence/status
+curl.exe http://127.0.0.1:3000/api/threat-intelligence/stats
+curl.exe "http://127.0.0.1:3000/api/threat-intelligence/kev?limit=10&page=1"
+curl.exe "http://127.0.0.1:3000/api/threat-intelligence/vulnerabilities?severity=critical&source=NVD&limit=10"
+curl.exe "http://127.0.0.1:3000/api/threat-intelligence/news?limit=10"
+curl.exe "http://127.0.0.1:3000/api/threat-intelligence?type=vulnerability&limit=10&page=1"
+curl.exe -X POST http://127.0.0.1:3000/api/threat-intelligence/refresh
+```
+
+The refresh endpoint uses a 30-second timeout for each HTTP request and respects NVD's unauthenticated rate limit, so an NVD multi-page collection can take longer than 30 seconds. It reports source failures without inventing data and updates the MongoDB cache. For non-default frontend ports, add the exact Vite origin to `CORS_ORIGINS` and restart the backend. See [the source and API notes](./threat-intel/README.md).
+
 ---
 
 ## 🚀 Future Improvements

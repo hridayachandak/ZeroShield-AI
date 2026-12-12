@@ -5,9 +5,12 @@ import AuthPage from './pages/AuthPage';
 import Dashboard from './pages/Dashboard';
 import Logs from './pages/Logs';
 import Threats from './pages/Threats';
+import AIAnalysis from './pages/AIAnalysis';
 import AttackSimulation from './pages/AttackSimulation';
 import ResponseEngine from './pages/ResponseEngine';
 import ThreatIntel from './pages/ThreatIntel';
+import EndpointMonitoring from './pages/EndpointMonitoring';
+import Settings from './pages/Settings';
 import Layout from './components/Layout';
 import { NotificationProvider } from './context/NotificationContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -49,11 +52,14 @@ export default function App() {
                     }>
                         <Route index element={<Navigate to="dashboard" />} />
                         <Route path="dashboard" element={<Dashboard />} />
+                        <Route path="endpoints" element={<EndpointMonitoring />} />
                         <Route path="logs" element={<Logs />} />
                         <Route path="threats" element={<Threats />} />
+                        <Route path="ai-analysis" element={<AIAnalysis />} />
                         <Route path="simulation" element={<AttackSimulation />} />
                         <Route path="response" element={<ResponseEngine />} />
                         <Route path="intel" element={<ThreatIntel />} />
+                        <Route path="settings" element={<Settings />} />
                     </Route>
                 </Routes>
             </Router>

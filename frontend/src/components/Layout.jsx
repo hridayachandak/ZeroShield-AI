@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router-dom';
 import { PanelLeft, Menu, Bell, Wifi, WifiOff } from 'lucide-react';
 import Sidebar from './Sidebar';
 import NotificationDropdown from './NotificationDropdown';
@@ -13,7 +13,7 @@ const HealthStatus = () => {
             try {
                 await api.get('/health');
                 setConnected(true);
-            } catch (err) {
+            } catch {
                 setConnected(false);
             }
         };
@@ -41,6 +41,7 @@ const HealthStatus = () => {
 };
 
 export default function Layout() {
+    const location = useLocation();
     // State management with localStorage persistence
     const [isCollapsed, setIsCollapsed] = useState(() => {
         const saved = localStorage.getItem('zeroshield_sidebar_collapsed');
@@ -51,6 +52,19 @@ export default function Layout() {
     useEffect(() => {
         localStorage.setItem('zeroshield_sidebar_collapsed', isCollapsed);
     }, [isCollapsed]);
+
+    useEffect(() => {
+        const syncPreferences = () => {
+            setIsCollapsed(localStorage.getItem('zeroshield_sidebar_collapsed') === 'true');
+            document.documentElement.classList.toggle(
+                'reduce-motion',
+                localStorage.getItem('zeroshield_reduce_motion') === 'true'
+            );
+        };
+        syncPreferences();
+        window.addEventListener('zeroshield:preferences', syncPreferences);
+        return () => window.removeEventListener('zeroshield:preferences', syncPreferences);
+    }, []);
 
     // Accessibility: Keyboard shortcut (Ctrl/Cmd + B)
     useEffect(() => {
@@ -65,59 +79,62 @@ export default function Layout() {
     }, []);
 
     const toggleSidebar = () => setIsCollapsed(!isCollapsed);
+    const currentPage = location.pathname.split('/').filter(Boolean).pop() || 'dashboard';
+    const pageTitle = {
+        dashboard: 'Overview dashboard',
+        endpoints: 'Endpoint monitoring',
+        threats: 'Threat detection',
+        'ai-analysis': 'AI analysis',
+        simulation: 'Attack simulation',
+        response: 'Response engine',
+        intel: 'Threat intelligence',
+        logs: 'Security logs',
+        settings: 'Settings',
+    }[currentPage] || 'Overview dashboard';
 
     return (
-        <div className="flex bg-slate-950 text-slate-200 h-screen w-screen overflow-hidden font-outfit relative">
+        <div className="app-shell">
             <Sidebar 
                 isCollapsed={isCollapsed} 
                 isMobileOpen={isMobileOpen} 
                 setIsMobileOpen={setIsMobileOpen} 
             />
             
-            <main className="flex-1 overflow-hidden relative flex flex-col">
-                <div className="absolute inset-0 bg-gradient-to-br from-slate-900/50 to-slate-950 pointer-events-none z-0"></div>
-                
-                {/* Topbar Navigation */}
-                <div className="relative z-10 flex flex-row items-center justify-between p-4 border-b border-white/[0.05] bg-[#0a0f1c] min-h-[64px]">
-                    
-                    {/* Toggle Button Container */}
-                    <div className="flex items-center gap-4">
-                        {/* Desktop Toggle Button */}
-                        <button 
+            <main className="app-main">
+                <header className="app-topbar">
+                    <div className="topbar-page">
+                        <button
                             onClick={toggleSidebar}
-                            title="Toggle Sidebar (Ctrl+B)"
-                            className="hidden md:flex p-1.5 rounded-md border border-slate-700/50 text-slate-400 hover:bg-slate-800 hover:text-white transition-colors focus:outline-none focus:ring-1 focus:ring-[#00f0ff]"
+                            title="Toggle sidebar (Ctrl+B)"
+                            className="sidebar-toggle hidden md:flex"
+                            aria-label="Toggle sidebar"
                         >
-                            <PanelLeft className="w-5 h-5" />
+                            <PanelLeft size={17} />
                         </button>
-                        
-                        {/* Mobile Toggle Button */}
-                        <button 
+                        <button
                             onClick={() => setIsMobileOpen(true)}
-                            className="flex md:hidden p-1.5 rounded-md border border-slate-700/50 text-slate-400 hover:bg-slate-800 hover:text-white transition-colors focus:outline-none"
+                            className="sidebar-toggle flex md:hidden"
+                            aria-label="Open navigation"
                         >
-                            <Menu className="w-5 h-5" />
+                            <Menu size={18} />
                         </button>
+                        <span className="topbar-context">Workspace</span>
+                        <span className="topbar-divider">/</span>
+                        <span className="topbar-current">{pageTitle}</span>
                     </div>
-
-                    {/* Right aligned status & notifications */}
-                    <div className="flex items-center gap-6">
+                    <div className="topbar-actions">
                         <HealthStatus />
                         <NotificationDropdown />
                     </div>
-
-                </div>
-
-                {/* Content Area */}
-                <div className="relative z-10 flex-1 overflow-y-auto w-full h-full">
+                </header>
+                <div className="app-content">
                     <Outlet />
                 </div>
             </main>
 
-            {/* Mobile Sidebar Overlay overlay */}
             {isMobileOpen && (
                 <div 
-                    className="fixed inset-0 bg-[#050914]/80 backdrop-blur-sm z-40 md:hidden transition-opacity"
+                    className="sidebar-backdrop"
                     onClick={() => setIsMobileOpen(false)}
                 />
             )}

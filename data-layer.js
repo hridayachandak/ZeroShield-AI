@@ -1,29 +1,165 @@
+const path = require('path');
+require('dotenv').config({ path: path.resolve(__dirname, '.env') });
+
 const express = require('express');
 const cors = require('cors');
 const http = require('http');
 const mongoose = require('mongoose');
 const { Server } = require("socket.io");
+const jwt = require('jsonwebtoken');
 const { analyzeLog } = require('./ai-engine');
 const authRoutes = require('./routes/auth');
+const deviceRoutes = require('./routes/devices');
+const agentRoutes = require('./routes/agent');
+const threatIntelligenceRoutes = require('./routes/threatIntelligence');
+const threatRoutes = require('./routes/threats');
+const analysisRoutes = require('./routes/analysis');
+const notificationRoutes = require('./routes/notifications');
+const securityLogRoutes = require('./routes/securityLogs');
+const { markStaleDevicesOffline } = require('./routes/devicePresence');
+const { JWT_SECRET } = require('./middleware/userAuth');
+const { startThreatIntelScheduler } = require('./services/threatIntelligence');
+const { recordSecurityLogSafely } = require('./services/securityLogs');
 const Log = require('./models/Log');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+const DEFAULT_CORS_ORIGINS = [
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+    'http://localhost:5175',
+    'http://127.0.0.1:5175'
+];
+const allowedOrigins = (() => {
+    const configured = process.env.CORS_ORIGINS;
+    if (!configured) return DEFAULT_CORS_ORIGINS;
+    const origins = configured.split(',').map((origin) => origin.trim()).filter(Boolean);
+    if (origins.length === 0) throw new Error('CORS_ORIGINS must contain at least one browser origin.');
+    return [...new Set(origins.map((origin) => {
+        let parsed;
+        try {
+            parsed = new URL(origin);
+        } catch {
+            throw new Error('CORS_ORIGINS contains an invalid URL origin.');
+        }
+        if (
+            !['http:', 'https:'].includes(parsed.protocol) ||
+            parsed.pathname !== '/' ||
+            parsed.search ||
+            parsed.hash ||
+            parsed.username ||
+            parsed.password
+        ) {
+            throw new Error('CORS_ORIGINS values must be exact HTTP(S) origins without paths or credentials.');
+        }
+        return parsed.origin;
+    }))];
+})();
+
+function allowConfiguredOrigin(origin, callback) {
+    return callback(null, !origin || allowedOrigins.includes(origin));
+}
 
 // Set up server and generic WebSockets
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: "*", methods: ["GET", "POST"] } });
+const io = new Server(server, {
+    cors: { origin: allowedOrigins, methods: ['GET', 'POST'], allowedHeaders: ['Content-Type', 'Authorization'] }
+});
+app.set('io', io);
 
-app.use(cors());
-app.use(express.json());
+app.use(cors({
+    origin: allowConfiguredOrigin,
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization']
+}));
+app.use(express.json({ limit: '64kb' }));
+app.use((err, req, res, next) => {
+    if (err.type === 'entity.parse.failed') {
+        return res.status(400).json({ error: 'Request body must be valid JSON.' });
+    }
+    if (err.type === 'entity.too.large') {
+        return res.status(413).json({ error: 'Request body is too large.' });
+    }
+    return next(err);
+});
+
+app.use((req, res, next) => {
+    const requestPath = req.originalUrl.split('?')[0];
+    const startedAt = Date.now();
+    res.once('finish', () => {
+        if (
+            !req.userId ||
+            req.method === 'OPTIONS' ||
+            requestPath === '/api/health' ||
+            requestPath.startsWith('/api/logs')
+        ) return;
+        const statusCode = res.statusCode;
+        recordSecurityLogSafely({
+            owner: req.userId,
+            sourceType: 'api_request',
+            sourceId: new mongoose.Types.ObjectId().toString(),
+            category: 'api',
+            severity: statusCode >= 500 ? 'high' : statusCode >= 400 ? 'medium' : 'informational',
+            eventType: 'api.request',
+            source: 'API Gateway',
+            description: `${req.method} ${requestPath} returned HTTP ${statusCode}.`,
+            occurredAt: new Date(),
+            sourceIP: req.ip,
+            detectionMethod: 'Express API request audit',
+            responseStatus: 'not_applicable',
+            sourceKind: 'LIVE',
+            details: { method: req.method, path: requestPath, statusCode, durationMs: Date.now() - startedAt }
+        }, io, 'API request');
+    });
+    next();
+});
+
+io.use((socket, next) => {
+    const token = socket.handshake.auth && socket.handshake.auth.token;
+    if (!token) return next();
+    if (!JWT_SECRET) return next(new Error('Authentication is not configured on this server.'));
+    try {
+        const payload = jwt.verify(token, JWT_SECRET);
+        if (!payload.id) return next(new Error('Invalid authentication token.'));
+        socket.userId = String(payload.id);
+        return next();
+    } catch (error) {
+        return next(new Error('Invalid or expired authentication token.'));
+    }
+});
 
 // Boot MongoDB Connection
-mongoose.connect('mongodb://127.0.0.1:27017/zeroshield')
-  .then(() => console.log('[DB] MongoDB elegantly connected for SaaS continuity.'))
-  .catch(err => console.warn('[DB] MongoDB failed to connect. Running in degraded array mode.', err.message));
+mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/zeroshield')
+  .then(() => {
+      console.log('[DB] MongoDB elegantly connected for SaaS continuity.');
+      startThreatIntelScheduler();
+  })
+  .catch(err => console.error('[DB] MongoDB connection failed. Authentication endpoints will return HTTP 503 until MongoDB is available.', err.message));
 
 // Register User Authentication Routes
 app.use('/api/auth', authRoutes);
+app.use('/api/devices', deviceRoutes);
+app.use('/api/agent', agentRoutes);
+app.use('/api/threat-intelligence', threatIntelligenceRoutes);
+app.use('/api/threats', threatRoutes);
+app.use('/api/analysis', analysisRoutes);
+app.use('/api/notifications', notificationRoutes);
+app.use('/api/logs', securityLogRoutes);
+app.use('/api/detections', (req, res, next) => {
+    req.url = '/';
+    threatRoutes(req, res, next);
+});
+
+io.on('connection', (socket) => {
+    if (socket.userId) socket.join(`user:${socket.userId}`);
+});
+
+setInterval(() => {
+    if (mongoose.connection.readyState !== 1) return;
+    markStaleDevicesOffline(io).catch((error) => {
+        console.error('[DEVICES] Offline status check failed:', error.message);
+    });
+}, 30 * 1000).unref();
 
 // Fallback arrays for prototype performance
 const cloudLogs = [];
@@ -143,28 +279,12 @@ app.post('/api/ingest', async (req, res) => {
     return res.status(result.status).json(result);
 });
 
-app.post('/api/analyze', (req, res) => {
-    setTimeout(() => {
-        res.status(200).json({ message: "Analysis complete" });
-    }, 1000);
+app.post('/api/analyze', (req, res, next) => {
+    req.url = '/analyze';
+    threatRoutes(req, res, next);
 });
 
 app.get('/api/health', (req, res) => res.status(200).json({ status: 'ok' }));
-
-app.get('/api/logs', (req, res) => {
-    // Return exact mock data matching the UI design for Logs & Activity
-    const mockLogs = [
-        { id: 1, time: '20:02:00', type: 'threat', severity: 'critical', message: 'Zero-day exploit detected on API gateway endpoint /v2/auth', source: 'AI Detection Engine' },
-        { id: 2, time: '20:00:00', type: 'api', severity: 'warning', message: 'POST /api/v2/users - 403 Forbidden (blocked)', source: 'API Gateway' },
-        { id: 3, time: '19:58:00', type: 'system', severity: 'info', message: 'Auto-response: IP 192.168.1.45 blocked', source: 'Response Engine' },
-        { id: 4, time: '19:55:00', type: 'auth', severity: 'warning', message: 'Failed login attempt - brute force pattern detected', source: 'Auth Service' },
-        { id: 5, time: '19:50:00', type: 'system', severity: 'info', message: 'Service isolation triggered for microservice-auth', source: 'Response Engine' },
-        { id: 6, time: '19:45:00', type: 'threat', severity: 'critical', message: 'Anomalous traffic spike detected: 340% above baseline', source: 'Traffic Analyzer' },
-        { id: 7, time: '19:40:00', type: 'api', severity: 'info', message: 'GET /api/v1/config - 200 OK', source: 'API Gateway' },
-        { id: 8, time: '19:35:00', type: 'system', severity: 'warning', message: 'Scheduled threat scan completed - 3 new vulnerabilities', source: 'Scanner' }
-    ];
-    res.json(mockLogs);
-});
 
 app.get('/api/stats', (req, res) => {
     // Generate dummy historical charts
@@ -211,44 +331,6 @@ app.get('/api/stats', (req, res) => {
     });
 });
 
-app.get('/api/threats', (req, res) => {
-    res.json([
-        { name: "CVE-2024-0001 Exploit", desc: "Zero-Day RCE", ip: "192.168.1.45", cloud: "AWS", status: "Active" },
-        { name: "Anomalous API Pattern", desc: "API Abuse", ip: "10.0.0.112", cloud: "Azure", status: "Investigating" },
-        { name: "DNS Tunneling Attempt", desc: "Data Exfiltration", ip: "172.16.0.89", cloud: "GCP", status: "Mitigated" },
-        { name: "Privilege Escalation", desc: "IAM Exploit", ip: "10.0.1.55", cloud: "AWS", status: "Active" },
-        { name: "Lateral Movement", desc: "Network Exploit", ip: "192.168.2.201", cloud: "Azure", status: "Investigating" }
-    ]);
-});
-
-app.get('/api/detections', (req, res) => {
-    res.json([
-        {
-            id: 1, 
-            type: 'critical', 
-            severity: 'critical', 
-            status: 'ACTIVE', 
-            time: new Date().toLocaleTimeString(), 
-            timestamp: new Date().toISOString(),
-            confidence: '98%', 
-            deviation: 'Vol: +305%', 
-            title: 'Zero-day Data Exfiltration', 
-            explanation: 'Anomalous burst of IAM policy actions combined with large data volume.'
-        },
-        {
-            id: 2, 
-            type: 'warning', 
-            severity: 'warning', 
-            status: 'MITIGATED', 
-            time: new Date(Date.now() - 300000).toLocaleTimeString(), 
-            timestamp: new Date(Date.now() - 300000).toISOString(),
-            confidence: '85%', 
-            deviation: 'Rate: 150/s', 
-            title: 'DDoS Attempt on Auth Gateway', 
-            explanation: 'Unusual spike in connection attempts originating from unknown IP bloc.'
-        }
-    ]);
-});
 
 app.get('/api/simulation-results', (req, res) => {
     res.json({

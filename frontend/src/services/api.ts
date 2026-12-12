@@ -1,4 +1,4 @@
-const BASE_URL = 'http://127.0.0.1:3000/api';
+export const API_BASE_URL = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? '/api' : 'http://127.0.0.1:3000/api');
 
 export class APIError extends Error {
   constructor(public status: number, message: string) {
@@ -9,6 +9,8 @@ export class APIError extends Error {
 
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const token = localStorage.getItem('zeroshield_token');
+  const url = `${API_BASE_URL}${endpoint}`;
+  const method = (options.method || 'GET').toUpperCase();
   
   const headers = {
     'Content-Type': 'application/json',
@@ -17,7 +19,7 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   };
 
   try {
-    const response = await fetch(`${BASE_URL}${endpoint}`, {
+    const response = await fetch(url, {
       ...options,
       headers,
     });
@@ -30,7 +32,8 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
       }
       
       const errorData = await response.json().catch(() => null);
-      const message = errorData?.detail || `API Request failed with HTTP ${response.status}`;
+      const details = errorData?.detail || errorData?.error || errorData?.message;
+      const message = `API ${method} ${url} failed with HTTP ${response.status}${details ? `: ${details}` : ''}`;
       throw new APIError(response.status, message);
     }
 

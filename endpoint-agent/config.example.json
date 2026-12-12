@@ -1,0 +1,10 @@
+{
+  "apiUrl": "https://localhost:3000/api",
+  "collectionIntervalSeconds": 30,
+  "heartbeatIntervalSeconds": 30,
+  "protectedDirectories": [],
+  "knownMaliciousHashes": [],
+  "enableLoginEvents": true,
+  "enableDefenderEvents": true,
+  "requestTimeoutSeconds": 10
+}
