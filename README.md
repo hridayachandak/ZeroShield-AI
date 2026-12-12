@@ -319,7 +319,7 @@ The refresh endpoint uses a 30-second timeout for each HTTP request and respects
 ---
 ## 👩‍💻 Team Members
 
-Shreya Chowdhury | Prakriti Sarkar | Srijita Biswas
+
 
 
 ---
